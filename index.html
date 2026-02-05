@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>RYN GAMES - VERSÃO COMPLETA</title>
+
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="RYN GAMES">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#000000">
+    <link rel="manifest" href="manifest.json">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        body { background: #000; margin: 0; overflow: hidden; touch-action: none; user-select: none; font-family: 'Arial Black', sans-serif; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+        .ui { position: absolute; top: 20px; color: white; text-align: center; z-index: 10; width: 100%; pointer-events: none; }
+        
+        #pauseBtn { 
+            position: absolute; top: 20px; right: 20px; width: 50px; height: 50px; 
+            background: rgba(255, 255, 255, 0.2); border: 2px solid #fff; border-radius: 12px; 
+            color: white; font-size: 24px; display: none; justify-content: center; align-items: center; 
+            z-index: 110; pointer-events: auto; cursor: pointer; backdrop-filter: blur(5px);
+        }
+
+        #startScreen, #deathScreen, #pauseScreen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+        #startScreen { background: radial-gradient(circle, #1a1a1a, #000); }
+        #deathScreen { background: rgba(200, 0, 0, 0.6); display: none; backdrop-filter: blur(10px); }
+        #pauseScreen { background: rgba(0, 0, 0, 0.7); display: none; backdrop-filter: blur(5px); }
+        #startButton { padding: 22px 65px; font-size: 32px; color: white; background: #0f0; border: 5px solid #fff; border-radius: 60px; cursor: pointer; box-shadow: 0 0 30px #0f0; }
+        .msg-text { color: white; font-size: 60px; text-shadow: 4px 4px #000; text-align: center; margin: 0; }
+        .pause-hint { color: #0f0; font-size: 18px; margin-top: 15px; letter-spacing: 1px; }
+    </style>
+</head>
+<body>
+
+    <div id="pauseBtn">II</div>
+
+    <div id="startScreen">
+        <h1 style="color:white; font-size: 60px; text-shadow: 0 0 20px #f00; margin-bottom: 40px;">RYN GAMES</h1>
+        <button id="startButton">INICIAR</button>
+    </div>
+
+    <div id="pauseScreen">
+        <h1 class="msg-text">PAUSADO</h1>
+        <p class="pause-hint">TOQUE NO BOTÃO PARA VOLTAR</p>
+    </div>
+
+    <div id="deathScreen">
+        <h1 class="msg-text" style="color:#f00">DESTRUÍDO</h1>
+        <p style="color:white; margin-top: 10px; font-weight: bold; letter-spacing: 2px;">REINICIANDO...</p>
+    </div>
+
+    <div class="ui">
+        <div id="level-tag" style="color: #0ff; font-size: 14px; margin-bottom: 5px; font-weight: bold;">STATUS: AQUECIMENTO</div>
+        <div style="font-size: 50px; color: #0f0; text-shadow: 3px 3px #000;">SCORE: <span id="scoreVal">0</span></div>
+        <div style="color: #ffcc00; font-weight: bold; font-size: 18px;">MELHOR RP: <span id="highScoreVal">0</span></div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        const startScreen = document.getElementById('startScreen');
+        const deathScreen = document.getElementById('deathScreen');
+        const pauseScreen = document.getElementById('pauseScreen');
+        const startButton = document.getElementById('startButton');
+        const pauseBtn = document.getElementById('pauseBtn');
+
+        let gameStarted = false, gameOver = false, isPaused = false;
+        let score = 0, lastTime = 0, skyTime = 0, shake = 0;
+        let px, py, targetX, objSize;
+        let enemies = [], stars = [], particles = [];
+
+        // --- SISTEMA DE ÁUDIO ---
+        const bgMusic = new Audio('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3');
+        bgMusic.loop = true;
+        bgMusic.volume = 0.4;
+
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        const config = { baseSpeed: isMobile ? 350 : 500, acceleration: isMobile ? 15 : 20, hitbox: 0.65 };
+        
+        let highScore = localStorage.getItem('rynGamesRP') || 0;
+        document.getElementById('highScoreVal').innerText = highScore;
+
+        const assets = {
+            p: { img: new Image(), color: '#0f0' },
+            e1: { img: new Image(), color: '#f00' }, e2: { img: new Image(), color: '#f0f' },
+            s: { img: new Image(), color: '#ff0' }, m: { img: new Image(), color: '#fff' }
+        };
+        assets.p.img.src = 'player.png'; assets.e1.img.src = 'enemy1.png';
+        assets.e2.img.src = 'enemy2.png'; assets.s.img.src = 'sun.png'; assets.m.img.src = 'moon.png';
+
+        function createExplosion(x, y) {
+            for(let i=0; i<25; i++) {
+                particles.push({
+                    x, y, vx: (Math.random()-0.5)*20, vy: (Math.random()-0.5)*20, 
+                    life: 1, color: i % 2 === 0 ? '#0f0' : '#f00', size: Math.random() * 5 + 2
+                });
+            }
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+            objSize = Math.min(canvas.width, canvas.height) * 0.15;
+            if(objSize > 85) objSize = 85;
+            px = canvas.width / 2 - objSize / 2;
+            py = canvas.height - (objSize * 2.5);
+            targetX = px;
+            stars = []; for(let i=0; i<50; i++) stars.push({x: Math.random()*canvas.width, y: Math.random()*canvas.height, s: Math.random()*2});
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function spawnEnemies() {
+            enemies = [];
+            const count = isMobile ? 3 : 5;
+            for(let i=0; i < count; i++) {
+                enemies.push({x: Math.random()*(canvas.width-objSize), y: -Math.random()*canvas.height, id: i%2==0 ? 'e1':'e2'});
+            }
+        }
+
+        function update(timestamp) {
+            if (!gameStarted || gameOver) {
+                if (gameOver) {
+                    ctx.fillStyle = "#200"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    renderParticles(); requestAnimationFrame(update);
+                }
+                return;
+            }
+
+            if (isPaused) {
+                lastTime = timestamp; 
+                requestAnimationFrame(update);
+                return;
+            }
+
+            const dt = (timestamp - lastTime) / 1000;
+            if (dt > 0.1) { lastTime = timestamp; requestAnimationFrame(update); return; }
+            lastTime = timestamp;
+            skyTime += dt * 0.4;
+
+            if (shake > 0) shake *= 0.9;
+            let sx = (Math.random()-0.5)*shake, sy = (Math.random()-0.5)*shake;
+
+            let sunAngle = skyTime + Math.PI;
+            let sunY = canvas.height/1.2 + Math.sin(sunAngle) * (canvas.height * 0.7);
+            let dayInt = Math.max(0, Math.min(1, (canvas.height - sunY) / (canvas.height * 0.8)));
+            ctx.fillStyle = `rgb(${10 + dayInt*40},${10 + dayInt*60},${30 + dayInt*120})`;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            let currentSpeed = config.baseSpeed + (score * config.acceleration);
+
+            ctx.fillStyle = `rgba(255,255,255,${1 - dayInt})`;
+            stars.forEach(st => {
+                st.y += (currentSpeed * 0.2) * dt;
+                if(st.y > canvas.height) st.y = -10;
+                ctx.fillRect(st.x+sx, st.y+sy, st.s, st.s);
+            });
+
+            const drawBody = (id, x, y, size) => {
+                const item = assets[id];
+                if (item.img.complete && item.img.naturalWidth !== 0) ctx.drawImage(item.img, x-size/2, y-size/2, size, size);
+                else { ctx.fillStyle = item.color; ctx.beginPath(); ctx.arc(x, y, size/2, 0, Math.PI*2); ctx.fill(); }
+            };
+            drawBody('s', (canvas.width/2 + Math.cos(sunAngle) * (canvas.width * 0.45)) + sx, sunY + sy, objSize * 1.5);
+            drawBody('m', (canvas.width/2 + Math.cos(skyTime) * (canvas.width * 0.45)) + sx, (canvas.height/1.2 + Math.sin(skyTime) * (canvas.height * 0.7)) + sy, objSize * 1.1);
+
+            renderParticles();
+
+            px += (targetX - px) * 15 * dt;
+            px = Math.max(0, Math.min(canvas.width - objSize, px));
+            ctx.save();
+            ctx.translate(px + objSize/2 + sx, py + objSize/2 + sy);
+            ctx.rotate((targetX - px) * 0.005);
+            if (assets.p.img.complete && assets.p.img.naturalWidth !== 0) ctx.drawImage(assets.p.img, -objSize/2, -objSize/2, objSize, objSize);
+            else { ctx.fillStyle = assets.p.color; ctx.fillRect(-objSize/2, -objSize/2, objSize, objSize); }
+            ctx.restore();
+
+            if(score > 20) { document.getElementById('level-tag').innerText = "STATUS: INSANO"; document.getElementById('level-tag').style.color = "red"; }
+            else if(score > 10) { document.getElementById('level-tag').innerText = "STATUS: RÁPIDO"; document.getElementById('level-tag').style.color = "yellow"; }
+
+            enemies.forEach(en => {
+                en.y += currentSpeed * dt;
+                const eImg = assets[en.id].img;
+                if (eImg.complete && eImg.naturalWidth !== 0) ctx.drawImage(eImg, en.x+sx, en.y+sy, objSize, objSize);
+                else { ctx.fillStyle = assets[en.id].color; ctx.fillRect(en.x+sx, en.y+sy, objSize, objSize); }
+
+                if(en.y > canvas.height) { 
+                    en.y = -100; en.x = Math.random()*(canvas.width-objSize); 
+                    score++; document.getElementById('scoreVal').innerText = score;
+                }
+
+                let dx = (px+objSize/2)-(en.x+objSize/2), dy = (py+objSize/2)-(en.y+objSize/2);
+                if(Math.sqrt(dx*dx+dy*dy) < objSize*config.hitbox) {
+                    gameOver = true; shake = 50; createExplosion(px+objSize/2, py+objSize/2);
+                    deathScreen.style.display = 'flex';
+                    pauseBtn.style.display = 'none';
+                    bgMusic.pause();
+                    if(navigator.vibrate) navigator.vibrate([200, 100, 200]);
+                    if(score > highScore) localStorage.setItem('rynGamesRP', score);
+                    setTimeout(() => location.reload(), 1600);
+                }
+            });
+
+            requestAnimationFrame(update);
+        }
+
+        function renderParticles() {
+            particles.forEach((p, i) => {
+                p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+                ctx.fillStyle = p.color; ctx.globalAlpha = p.life;
+                ctx.fillRect(p.x, p.y, p.size, p.size);
+                if(p.life <= 0) particles.splice(i, 1);
+            });
+            ctx.globalAlpha = 1;
+        }
+
+        const togglePause = (e) => {
+            if (e) { e.preventDefault(); e.stopPropagation(); }
+            if (!gameStarted || gameOver) return;
+            isPaused = !isPaused;
+            if(isPaused) bgMusic.pause(); else bgMusic.play();
+            pauseScreen.style.display = isPaused ? 'flex' : 'none';
+            pauseBtn.innerText = isPaused ? '▶' : 'II';
+        };
+
+        const move = (x) => { if(gameStarted && !isPaused && !gameOver) targetX = x - objSize/2; };
+
+        pauseBtn.addEventListener('mousedown', togglePause);
+        pauseBtn.addEventListener('touchstart', togglePause, {passive: false});
+
+        window.addEventListener('touchmove', (e) => { if(!isPaused) e.preventDefault(); move(e.touches[0].clientX); }, {passive: false});
+        window.addEventListener('mousemove', (e) => move(e.clientX));
+
+        startButton.onclick = () => { 
+            startScreen.style.display='none'; pauseBtn.style.display='flex';
+            gameStarted=true; lastTime=performance.now(); spawnEnemies(); 
+            bgMusic.play().catch(() => {
+                // Se o navegador travar, ele libera no primeiro clique no jogo
+                document.addEventListener('click', () => bgMusic.play(), {once: true});
+            });
+            requestAnimationFrame(update); 
+        };
+    </script>
+</body>
+</html>
